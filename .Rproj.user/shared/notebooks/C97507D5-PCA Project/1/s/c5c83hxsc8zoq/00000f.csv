@@ -1,0 +1,6 @@
+"0","mds_smacof_gower <- mds(dist_gower_world, ndim = 2, type = ""ratio"")"
+"0","mds_smacof_gower$stress"
+"1","[1]"
+"1"," 0.2015165"
+"1","
+"

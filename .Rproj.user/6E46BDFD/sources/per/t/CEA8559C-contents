@@ -1,0 +1,94 @@
+library(dplyr)
+library(readr)
+library(stringr)
+library(tibble)
+library(smacof)
+df <- read.csv("world-data-2023.csv")
+
+str(df)
+
+clean_numeric <- function(x) {
+    x <- str_replace_all(x, ",", "")
+    x <- str_replace_all(x, "%", "")
+    x <- str_replace_all(x, "\\$", "")
+    x <- str_trim(x)
+    x[x == ""] <- NA
+    as.numeric(x)
+}
+
+## DATA PREPARATION
+df_clean <- df %>%
+  mutate(across(where(is.character), clean_numeric))
+
+numeric_vars <- df_clean %>%
+  select(where(is.numeric)) %>%
+  select(where(~ mean(is.na(.)) < 0.5)) %>%
+  select(-Latitude, -Longitude, -Calling.Code)
+
+#Add for analysis
+numeric_vars$Country <- df$Country
+
+colSums(is.na(numeric_vars))
+rowMeans(is.na(numeric_vars)) * 100
+
+rowMeans(is.na(numeric_vars)) * 100
+numeric_vars <- numeric_vars[rowMeans(is.na(numeric_vars)) < 0.15, ]
+
+#Now need to pay attention on Armed forces : maybe all NAs are 0?, minimum wage is important, and Tax.revenue care
+#Unfortunately, we can only remove countries with missing Min.wage, since there is no way to put that realistically, and a lot of those countries are micronations
+numeric_vars[is.na(numeric_vars$Minimum.wage),27]
+numeric_vars <- numeric_vars[!is.na(numeric_vars$Minimum.wage), ]
+#missing tax revenue countries are all micronations or closed countries, so we are not interested in that
+numeric_vars[is.na(numeric_vars$Tax.revenue....),27]
+numeric_vars <- numeric_vars[!is.na(numeric_vars$Tax.revenue....), ]
+#We can replace missing armed forces with 0, because, there is no official army in those countries(micro nations or islands)
+numeric_vars[is.na(numeric_vars$Armed.Forces.size),27]
+numeric_vars$Armed.Forces.size[is.na(numeric_vars$Armed.Forces.size)] <- 0
+
+colSums(is.na(numeric_vars))
+#Other values can be replaced with means(since it is only 5 Gasoline.price, 1 Cpi.Change, 2 Unemployment, 2 gross tertiary edu, and 1 gross.primary.education)
+numeric_vars <- as.data.frame(
+  lapply(numeric_vars, function(x) {
+    replace(x, is.na(x), mean(x, na.rm = TRUE))
+  })
+)
+
+country_names <- numeric_vars$Country
+X <- numeric_vars %>% select(-Country)
+
+X_scaled <- scale(X)
+
+#Exploratory structure
+cor_mat <- cor(X_scaled)
+corrplot::corrplot(cor_mat, tl.cex = 0.5)
+
+
+#PCA
+pca <- prcomp(X_scaled, center = TRUE, scale. = TRUE)
+
+summary(pca)
+
+plot(pca, type = "l")
+
+biplot(pca, scale = 0)
+
+pca_scores <- as.data.frame(pca$x[,1:2])
+pca_scores$Country <- country_names
+
+plot(pca_scores$PC1, pca_scores$PC2)
+text(pca_scores$PC1, pca_scores$PC2, labels = country_names, cex = 0.6)
+
+#MDS
+dist_mat <- dist(X_scaled, method = "euclidean")
+mds <- cmdscale(dist_mat, k = 2)
+
+plot(mds, type = "n")
+text(mds, labels = country_names, cex = 0.6)
+
+#Outlier Analysis
+mds_df <- as.data.frame(mds)
+mds_df$Country <- country_names
+
+mds_df[order(mds_df$V1), ][1:5, ]
+mds_df[order(-mds_df$V1), ][1:5, ]
+

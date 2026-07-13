@@ -1,0 +1,3 @@
+"0","pca_var <- get_pca_var(pca)"
+"0",""
+"0","fviz_contrib(pca, ""var"", axes = 1:8, fill = ""tomato3"", color = ""tomato4"")"

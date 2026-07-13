@@ -1,0 +1,318 @@
+---
+title: "Socio-Economic Analysis of Countries"
+author: "Osman Aliyev"
+date: "2025-12-24"
+output: html_document
+---
+
+```{r}
+library(dplyr)
+library(readr)
+library(stringr)
+library(tibble)
+library(ggplot2)
+library(reshape2)
+library(psych)
+library(factoextra)
+library(pdp)
+library(smacof)
+library(cluster)
+```
+
+# Introduction
+
+This project applies dimension reduction techniques to a global socio‑economic dataset. The main goal is to explore similarity patterns between countries and to assess whether a low‑dimensional representation can meaningfully summarize complex, high‑dimensional information. Principal Component Analysis (PCA) is used as the primary method, with Multidimensional Scaling (MDS) serving as a complementary, distance‑based approach. The questions that I would like to answer with this project are:
+
+-   Are geographic or political outliers visible in reduced space?
+
+<!-- -->
+
+-   Which indicators contribute most to global inequality?
+
+-   How robust are results across different distance measures?
+
+## Dataset description
+
+The "Global Country Information 2023" dataset provides a wealth of information about all countries worldwide, covering a wide range of indicators and attributes. It encompasses demographic statistics, economic indicators, environmental factors, healthcare metrics, education statistics, and much more. With every country represented, this dataset offers a complete global perspective on various aspects of nations, enabling in-depth analyses and cross-country comparisons. This dataset is provided by EU funded platform Zenodo. Link: <https://zenodo.org/records/8165229>
+
+```{r}
+world_data <- read.csv("world-data-2023.csv")
+
+str(world_data)
+```
+
+# Data Preparation
+
+The dataset contains a mixture of numeric variables and numeric values stored as character strings (e.g. currency symbols, percentages). These need to be cleaned and converted before any multivariate analysis.
+
+```{r}
+clean_numeric <- function(x) {
+    x <- str_replace_all(x, ",", "")
+    x <- str_replace_all(x, "%", "")
+    x <- str_replace_all(x, "\\$", "")
+    x <- str_trim(x)
+    x[x == ""] <- NA
+    as.numeric(x)
+}
+
+world_data_clean <- world_data %>%
+  mutate(across(where(is.character), clean_numeric))
+
+world_data_clean <- world_data_clean %>%
+  select(where(is.numeric)) %>%
+  select(where(~ mean(is.na(.)) < 0.5)) %>%
+  select(-Latitude, -Longitude, -Calling.Code)
+```
+
+The cleaning function standardizes all numeric information by removing non‑numeric characters and converting values to numeric type. NA introduced warning is due to the fact that some of the values were empty strings, while others were "numeric" strings such as "\$9.8", which had to be turned into numeric. Therefore, the warning does not introduce problems.
+
+Variables with excessive missingness are excluded to avoid unreliable imputations. Geographic coordinates and calling codes are removed because they do not represent socio‑economic characteristics relevant to the analysis.
+
+```{r}
+#Adding for analysis
+world_data_clean$Country <- world_data$Country
+
+colSums(is.na(world_data_clean))
+rowMeans(is.na(world_data_clean)) * 100
+
+world_data_clean[rowMeans(is.na(world_data_clean)) > 0.15, 27]
+
+world_data_clean <- world_data_clean[rowMeans(is.na(world_data_clean)) < 0.15, ]
+colSums(is.na(world_data_clean))
+```
+
+After seeing that most of the countries that have missing data are with NAs in more than 15% of the variables, I decided to remove them, since \>4,5 variables missing is a problem. This way, first stage of cleaning is finished and we got rid of 20 countries that had not enough data, which is not a big loss. Moreover, analysis showed those countries are countries with no real data at all/microcountries/islands.
+
+```{r}
+world_data_clean[is.na(world_data_clean$Minimum.wage),27]
+world_data_clean <- world_data_clean[!is.na(world_data_clean$Minimum.wage), ]
+
+world_data_clean[is.na(world_data_clean$Tax.revenue....),27]
+world_data_clean <- world_data_clean[!is.na(world_data_clean$Tax.revenue....), ]
+```
+
+Above, we had to pay attention to NAs in Armed forces, Minimum wage and Tax revenue specifically, because these variables had many NAs and can not be properly replaced. For Min.wage, unfortunately, the only way was to remove the countries with NAs, but luckily most of those countries were micronations. Countries with missing Tax.revenue were all micronations or closed countries, which are hard to get information about, therefore they were also removed.
+
+```{r}
+world_data_clean[is.na(world_data_clean$Armed.Forces.size),27]
+world_data_clean$Armed.Forces.size[is.na(world_data_clean$Armed.Forces.size)] <- 0
+
+colSums(is.na(world_data_clean))
+```
+
+For Armed.Forces.size, it gets more interesting, because looking at the list of countries with missing Armed.Forces, we can conclude that there is no army in those small island-countries, and set those values to 0.
+
+After seeing that we managed to reduce the number of NAs significantly, the only variables that are left with some NAs are those that we can simply replace with means, without removing important information or deleting the whole observations. Those variables are: Gasoline.price, Cpi.Change, Unemployment.rate, Gross.tertiary.education, and Gross.primary.education. We replace all these variables with means and have no missing values after that.
+
+```{r}
+world_data_clean <- as.data.frame(
+  lapply(world_data_clean, function(x) {
+    replace(x, is.na(x), mean(x, na.rm = TRUE))
+  })
+)
+colSums(is.na(world_data_clean))
+```
+
+# Variables Distribution
+
+```{r}
+worldPlot1 <- melt(world_data_clean[, 1:12])
+
+ggplot(worldPlot1) +
+  geom_histogram(aes(x = value), bins = 30, fill = "grey70", color = "black") +
+  facet_wrap(~ variable, scales = "free", ncol = 3) +
+  theme_minimal() +
+  theme(
+    strip.text = element_text(size = 9),
+    plot.title = element_text(hjust = 0.5, size = 15)
+  ) +
+  labs(title = "Socio-Economic Indicators Distribution (1–12)", x = NULL, y = "Count") +
+  theme_minimal()
+```
+
+Interesting facts to note: Population Density has couple of countries which are extreme outliers, probably like Bangladesh. Agricultural Land Proportion has almost normal distribution, since this is obviously a natural random phenomenon. Area by Km\^2 also has couple of extreme outliers like Russia, USA, China, and Canada. Birth and Fertility Rate seem to be positively correlated. Gasoline.Price is also almost normally distributed, which is interesting.
+
+```{r}
+worldPlot2 <- melt(world_data_clean[, 13:24])
+
+ggplot(worldPlot2) +
+  geom_histogram(aes(x = value), bins = 30, fill = "grey70", color = "black") +
+  facet_wrap(~ variable, scales = "free", ncol = 3) +
+  theme_minimal() +
+  theme(
+    strip.text = element_text(size = 9),
+    plot.title = element_text(hjust = 0.5, size = 15)
+  ) +
+  labs(title = "Socio-Economic Indicators Distribution (13–24)", x = NULL, y = "Count") +
+  theme_minimal()
+```
+
+In this batch, variables seem more related to one another, because there are many of them that are close to normal like Population Labor force participation, Total tax rate, Primary Education Enrollment. Others look like they have extreme outliers again, Ex: Minimum.wage is extremely high in Scandinavian countries, Switzerland, Luxembourg, and etc.
+
+```{r}
+worldPlot3 <- melt(world_data_clean[, 24:26])
+
+ggplot(worldPlot3) +
+  geom_histogram(aes(x = value), bins = 30, fill = "grey70", color = "black") +
+  facet_wrap(~ variable, scales = "free", ncol = 3) +
+  theme_minimal() +
+  theme(
+    strip.text = element_text(size = 9),
+    plot.title = element_text(hjust = 0.5, size = 15)
+  ) +
+  labs(title = "Socio-Economic Indicators Distribution (25–26)", x = NULL, y = "Count") +
+  theme_minimal()
+```
+
+Here we can see that total tax rate and unemployment rate are close in distribution, and urban population has severe outliers (India and China).
+
+# Exploratory Structure
+
+```{r}
+country_names <- world_data_clean$Country
+X <- world_data_clean %>% select(-Country)
+
+world_data_clean_scaled <- scale(X)
+
+cor_mat <- cor(world_data_clean_scaled)
+corrplot::corrplot(cor_mat, tl.cex = 0.5)
+```
+
+From the correlation matrix we can see that Population is highly and positively correlated to Armed Forces, and Urban population which completely makes sense from real life. Maternal mortality ratio has high positive correlation to infant mortality ratio. Urban population to Co2 emission and armed forces. Population related statistics could be a good are to reduce the number of dimensions. Another good area would be related to education. Gross tertiary education enrollment has high negative correlation with Birth and Fertility rate, and therefore to infant and maternal mortality. On the opposite it has high positive correlation with physicians per thousand, indicating the development of the country.
+
+```{r}
+KMO(cor_mat)
+
+cortest.bartlett(cor_mat, n = 132)
+```
+
+In KMO test, our Overall MSA = 0.76, which is good and higher than 0.6 threshold to continue the analysis. In the bartlett’s test, the p-value = 0, which means that the correlation matrix is completely different from the identity matrix. According to these tests, the data is suitable for the PCA.
+
+# PCA
+
+```{r}
+pca <- prcomp(world_data_clean_scaled, center = TRUE, scale. = TRUE)
+
+fviz_eig(pca, choice = "eigenvalue", ncp = 22, barfill = "hotpink3", barcolor = "hotpink4", linecolor = "brown4",  addlabels = TRUE,   main = "Eigenvalues")
+
+summary(pca)
+```
+
+Based on Kaiser's rule we should choose 8 dimensions for this dataset as the most optimal number, because eigenvalue is \>1 starting from 8 components.
+
+```{r}
+fviz_pca_var(pca, col.var = "brown4")
+```
+
+This plot better visualizes the relation of variables and in which way they can be grouped into dimensions.
+
+Land Area, GDP, Urban Population, Army size contribute a huge amount to the second dimension, and are all positively correlated. The first dimension has way more variables and therefore explains more variance, this dimension includes Fertility Rate, Birth Rate, Tertiary Education, and others. However, we can see that variables in the second dimension have more contribution per variable, which leads to the idea that those are the most important ones.
+
+```{r}
+fviz_screeplot(pca, addlabels = TRUE, barfill = "salmon", barcolor = "tomato3", linecolor = "tomato4")
+```
+
+From the scree plot, we can see that first two dimensions explain \~45% of the variance, which is not too terrible for our case, but it is not good. Adding a third dimension would make it \~55%, which makes it significantly better, and so on.
+
+```{r}
+pca_var <- get_pca_var(pca)
+
+fviz_contrib(pca, "var", axes = 1:8, fill = "tomato3", color = "tomato4")
+```
+
+As I noted before this plot, Urban Population, Co2 Emissions, Birth Rate, Army size are the variables that can be grouped in certain ways with others to reduce dimensions. We can see they have the highest contribution to the dimensions with Urban Population contributing to almost 5%, which confirms that Urban Population is strongest variable, even though it is in the second dimension which explains less variance than the first.
+
+```{r}
+pca_scores <- pca$x[, 1:2]
+
+plot(pca_scores,
+     xlab = "PC1",
+     ylab = "PC2",
+     main = "PCA of Countries Based on Socio-Economic Indicators",
+     type = "n")
+
+text(pca_scores, labels = country_names, cex = 0.6)
+```
+
+# MDS with Euclidean distance
+
+```{r}
+dist_world <- dist(world_data_clean_scaled, method = "euclidean")
+mds <- cmdscale(dist_world, k = 2)
+plot(mds,
+     xlab = "Dimension 1",
+     ylab = "Dimension 2",
+     main = "MDS of Countries Based on Socio-Economic Indicators",
+     type = "n")
+
+text(mds, labels = country_names, cex = 0.6)
+```
+
+From above image, we can see that China is the most extreme outlier, while US, India, and Russia are also outliers but not as far as China. China has more differences due to the state's ideology. Other 3 countries are outliers mostly due to their huge size and population. In India's case, the specificity is in population related metrics. In Russia's case it is mostly about the area of the country. In US case, all of the metrics are much higher than the average, but not the highest in the world. This image is in 2D, which means that some of the conclusions about outliers might be untrue, since our 2 dimensions cover only 45% of the variance.
+
+```{r}
+mds_smacof <- mds(dist_world, ndim = 2, type = "ratio")
+mds_smacof$stress
+```
+
+Due to extreme outliers and countries' similarities not well-captured in 2D, we get a low stress value. The whole world data can not be smooth and highly related, which leads to impossibility of 2D interpretation. Increasing dimensionality to 3 substantially improves the goodness of fit, confirming that the structure of the data is not adequately represented in 2 dimensions.
+
+```{r}
+mds_3d <- mds(dist_world, ndim = 3)
+mds_3d$stress
+```
+
+```{r}
+mds_df <- as.data.frame(mds)
+mds_df$Country <- country_names
+
+mds_df[order(mds_df$V1), ][1:5, ]
+mds_df[order(-mds_df$V1), ][1:5, ]
+```
+
+Looking at first dimension specifically, Russia and India are not the top 5 biggest outliers. They are only such in the context of Land Area and Population together. Interesting fact is that our first 2 dimensions cover those 2 metrics by a lot. The first dimension outliers which are shown on the table cover such statistics as Birth rate, Fertility Rate, Education, and more. We can see China and US are still here as extreme outliers, and China is a huge outlier looking at the second dimension(which included GDP, Population, and etc.) which is a good observation. Greece, Australia, and Netherlands are added in the list which tells us much about cultural uniquness of those countries (low population increase, high number of physicians, and probably high focus on tertiary education). On the other hand, the complete opposite of these countries can be seen on the second table, those are 5 African countries with extremely high population increase, humanitarian crisis due to poor medicine, and low focus on education due to the unavailability of it.
+
+# MDS with Gower distance
+
+```{r}
+dist_gower_world <- daisy(world_data_clean[, -27]
+                          , metric = "gower")
+mds_gower <- cmdscale(dist_gower_world, k = 2)
+
+plot(mds_gower,
+     xlab = "Dimension 1",
+     ylab = "Dimension 2",
+     main = "MDS of Countries Based on Socio-Economic Indicators (Gower)",
+     type = "n")
+
+text(mds_gower, labels = country_names, cex = 0.6)
+```
+
+We can see in this case, two dimensions are better captured, as more outliers are visible, since China is not so extreme. For example, Afghanistan, Sudan, Iran are far from the bigger groups.
+
+```{r}
+mds_smacof_gower <- mds(dist_gower_world, ndim = 2, type = "ratio")
+mds_smacof_gower$stress
+```
+
+MDS with Gower distance gives us better stress score, let's take a look at outliers and see if we can notice differences.
+
+```{r}
+mds_gower_df <- as.data.frame(mds_gower)
+mds_gower_df$Country <- country_names
+
+mds_gower_df[order(mds_gower_df$V1), ][1:5, ]
+mds_gower_df[order(-mds_gower_df$V1), ][1:5, ]
+```
+
+The top outliers from both components' perspective are exactly the same as with Euclidean distance.
+
+# Conclusion
+
+To say couple of final words, the dimension reduction in context of global socio-economic factors per country can give us some valuable insights, but is not very strong. For example: China, USA, India, and Russia are clear global outliers from many perspectives, which we managed to retrieve through 2 dimensions. One dimension highlighted humanitarian crisis and population boom in African countries such as Central African Republic. This means that the answer to the first question is: "Yes, we can note global outliers via dimension reduction, but due to diversity of different factors, not all outliers are visible." For instance, Arabic Gulf countries are very specific and rich, but first 2 dimensions is not able to capture that, since it covers other factors.
+
+The similarity between PCA and classical MDS results is expected, as classical MDS applied to Euclidean distances is mathematically equivalent to PCA on centered data. MDS applied to Gower distances provides a slightly more clear picture of outliers, indicating Gower as a better metric in this case.
+
+The most contributing factor is Urban Population, since it has other variables like Population and Co2 Emissions which are very closely correlated. Fertility and Birth rate are also the factors that highlight global inequality.
+
+Viewing global data can be reduced in dimensions, but higher than 2 would let us extract much more knowledge from it. This leads to the potential extension of this project with the analysis of 3 and 4 dimensional data with tables and 3D view.

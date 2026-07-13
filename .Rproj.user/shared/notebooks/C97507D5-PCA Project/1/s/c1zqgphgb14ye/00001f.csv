@@ -1,0 +1,8 @@
+"0","dist_gower_world <- daisy(world_data_clean[, -27], metric = ""gower"")"
+"0","mds_gower <- cmdscale(dist_gower_world, k = 2)"
+"0",""
+"0","plot(mds_gower,"
+"0","     xlab = ""Dimension 1"","
+"0","     ylab = ""Dimension 2"","
+"0","     main = ""MDS of Countries Based on Socio-Economic Indicators (Gower)"","
+"0","     type = ""n"")"

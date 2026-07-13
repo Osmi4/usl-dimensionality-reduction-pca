@@ -1,0 +1,7 @@
+"0","country_names <- world_data_clean$Country"
+"0","X <- world_data_clean %>% select(-Country)"
+"0",""
+"0","world_data_clean_scaled <- scale(X)"
+"0",""
+"0","cor_mat <- cor(world_data_clean_scaled)"
+"0","corrplot::corrplot(cor_mat, tl.cex = 0.5)"

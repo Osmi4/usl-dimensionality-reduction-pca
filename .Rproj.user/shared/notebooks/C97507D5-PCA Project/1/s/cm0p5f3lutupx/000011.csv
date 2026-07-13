@@ -1,0 +1,3 @@
+"0",""
+"0","# Add country labels"
+"0","text(pca_scores, labels = country_names, cex = 0.6)"

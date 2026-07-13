@@ -1,0 +1,7 @@
+"0","dist_world <- dist(world_data_clean_scaled, method = ""euclidean"")"
+"0","mds <- cmdscale(dist_world, k = 2)"
+"0","plot(mds,"
+"0","     xlab = ""Dimension 1"","
+"0","     ylab = ""Dimension 2"","
+"0","     main = ""MDS of Countries Based on Socio-Economic Indicators"","
+"0","     type = ""n"")"
